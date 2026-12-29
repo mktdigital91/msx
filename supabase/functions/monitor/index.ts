@@ -1,4 +1,4 @@
-// Gold Play: monitor das DNS. Roda a cada minuto (pg_cron). Checa cada DNS, registra o resultado,
+// Gold Play: monitor das DNS. Roda a cada 2 minutos (pg_cron). Checa cada DNS, registra o resultado,
 // avisa no Telegram quando cai/volta e, se estiver ligado, move os usuários para outra DNS do mesmo servidor.
 
 const SB = Deno.env.get("SUPABASE_URL") ?? "";
@@ -12,6 +12,7 @@ const CORS = {
   "content-type": "application/json; charset=utf-8",
   "cache-control": "no-store",
 };
+const QUALIDADE_LIGADA = (Deno.env.get("MONITOR_QUALIDADE") ?? "").trim() === "1";
 const INTERVALO_MS = 45_000; // não checa a mesma DNS mais de uma vez a cada 45 s
 const TIMEOUT_MS = 8_000;
 
@@ -132,6 +133,7 @@ async function ciclo(forcar: boolean, soDns: string | null) {
   const estado = new Map<string, Dns>(todas.map((d) => [d.id, { ...d }]));
   const novasQuedas: { d: Dns; erro: string | null; falhas: number }[] = [];
   const voltas: { d: Dns; ms: number }[] = [];
+  const lote: Record<string, unknown>[] = [];
   for (const { d, r } of resultados) {
     const g = gPorId.get(d.grupo_id);
     const falhas = r.ok ? 0 : d.falhas_seguidas + 1;
@@ -147,13 +149,12 @@ async function ciclo(forcar: boolean, soDns: string | null) {
       alertado: confirmouQueda ? true : voltou ? false : d.alertado,
     };
     Object.assign(estado.get(d.id)!, novo);
-    try {
-      await patch("dns", `id=eq.${d.id}`, novo);
-      await rest("dns_checks", { method: "POST", body: JSON.stringify({ dns_id: d.id, owner_id: d.owner_id, ok: r.ok, status_http: r.status, latencia_ms: r.ms, erro: r.erro }) });
-    } catch (e) { console.log("falha ao gravar", d.host, String(e)); }
+    lote.push({ id: d.id, owner_id: d.owner_id, ok: r.ok, status_http: r.status, ms: r.ms, erro: r.erro, ...novo });
     if (confirmouQueda) novasQuedas.push({ d, erro: r.erro, falhas });
     if (voltou) voltas.push({ d, ms: r.ms });
   }
+  // todas as DNS da rodada numa gravação só (estado + histórico), para gastar menos chamadas e logs
+  if (lote.length) { try { await rpc("monitor_gravar", { p_lista: lote }); } catch (e) { console.log("falha ao gravar", String(e)); } }
 
   // 2) avisos de queda e de volta
   for (const q of novasQuedas) {
@@ -272,7 +273,8 @@ Deno.serve(async (req) => {
   try {
     const r = await ciclo(forcar, u.searchParams.get("dns"));
     let ql: unknown = null;
-    try { ql = await qualidade(); } catch (e) { console.log("erro na qualidade", String(e)); }
+    // leitura da qualidade das TVs pausada desde 29/12/2026 (economia de chamadas e logs); para religar: secret MONITOR_QUALIDADE=1
+    if (QUALIDADE_LIGADA) { try { ql = await qualidade(); } catch (e) { console.log("erro na qualidade", String(e)); } }
     return new Response(JSON.stringify({ ok: true, ...r, qualidade: ql }), { headers: CORS });
   } catch (e) {
     console.log("erro no ciclo", String(e));
