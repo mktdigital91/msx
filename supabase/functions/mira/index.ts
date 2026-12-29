@@ -89,6 +89,9 @@ async function dnsAtivas(): Promise<{ id: string; b: string }[]> {
 // ---------- painel: DNS por usuário, acessos, bloqueio e personalização (tudo vem do banco) ----------
 const SB = () => Deno.env.get("SUPABASE_URL") ?? "";
 const SBK = () => Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+// segredo das cifras (senhas das TVs, tokens, PIN adulto): CHAVE_CIFRA guarda a chave do projeto em que os dados foram
+// cifrados (veio da migração para outro projeto); sem ela vale a chave de serviço deste projeto, como antes
+const CIFRA = () => (Deno.env.get("CHAVE_CIFRA") ?? "").trim() || SBK();
 const sbh = () => ({ apikey: SBK(), authorization: `Bearer ${SBK()}`, "content-type": "application/json" });
 const TTL = 30_000;
 const _base = new Map<string, { t: number; b: string }>();
@@ -148,7 +151,7 @@ async function tvDoAparelho(d: string | null): Promise<Tv | null> {
 let _kt: CryptoKey | null = null;
 async function senhaDaTv(enc: string): Promise<string | null> {
   try {
-    if (!_kt) _kt = await crypto.subtle.importKey("raw", await crypto.subtle.digest("SHA-256", new TextEncoder().encode("tv-senha:" + SBK())), "AES-GCM", false, ["decrypt"]);
+    if (!_kt) _kt = await crypto.subtle.importKey("raw", await crypto.subtle.digest("SHA-256", new TextEncoder().encode("tv-senha:" + CIFRA())), "AES-GCM", false, ["decrypt"]);
     const raw = Uint8Array.from(atob(enc.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
     return new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: raw.slice(0, 12) }, _kt, raw.slice(12)));
   } catch { return null; }
@@ -188,7 +191,7 @@ const unb64 = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/
 let _chave: CryptoKey | null = null;
 async function chave() {
   if (_chave) return _chave;
-  const seg = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? Deno.env.get("SUPABASE_URL") ?? "";
+  const seg = CIFRA() || (Deno.env.get("SUPABASE_URL") ?? "");
   if (!seg) throw new Error("sem segredo de servidor");
   const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("mira-token:" + seg));
   _chave = await crypto.subtle.importKey("raw", h, "AES-GCM", false, ["encrypt", "decrypt"]);
@@ -1856,7 +1859,7 @@ async function filtroAdulto(cred: Cred, k: string): Promise<(cat: string, k: str
 }
 // chave que libera uma categoria adulta (vale para este token, esta categoria e a senha atual)
 async function chaveAdulto(t: string, c: string, pin: string) {
-  const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`adulto|${t}|${c}|${pin}|${SBK()}`));
+  const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`adulto|${t}|${c}|${pin}|${CIFRA()}`));
   return b64(new Uint8Array(h)).slice(0, 16);
 }
 const pedirSenha = (destino: Record<string, string | number>, titulo = "Controle parental") =>

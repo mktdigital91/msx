@@ -3,6 +3,7 @@
 
 const SB = Deno.env.get("SUPABASE_URL") ?? "";
 const KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+const CIFRA = (Deno.env.get("CHAVE_CIFRA") ?? "").trim() || KEY; // chave em que os segredos foram cifrados (ver mira)
 const H = { apikey: KEY, authorization: `Bearer ${KEY}`, "content-type": "application/json" };
 const CORS = {
   "access-control-allow-origin": "*",
@@ -34,7 +35,7 @@ const rpc = (fn: string, corpo: unknown) => rest(`rpc/${fn}`, { method: "POST", 
 let _k: CryptoKey | null = null;
 async function chave() {
   if (_k) return _k;
-  const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("painel-tg:" + KEY));
+  const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("painel-tg:" + CIFRA));
   _k = await crypto.subtle.importKey("raw", h, "AES-GCM", false, ["decrypt"]);
   return _k;
 }
